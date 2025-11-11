@@ -1,0 +1,2 @@
+# paper_trans
+PDFの英語文書をMarkdownへ変換し、Markdownを日本語に翻訳して保存するPythonスクリプトです。
