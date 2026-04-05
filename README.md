@@ -1,45 +1,135 @@
-# paper_trans
+# paper-trans-pr
 
-PDFの英語文書をMarkdownへ変換し、Markdownを日本語に翻訳して保存するPythonスクリプトです。
+論文 PDF を英日対訳 Markdown にするためのリポジトリです。
 
-本リポジトリは以下で構成されています:
-- pdf2markdown.py: PDF -> Markdown 変換 ([docling](https://docling-project.github.io/docling/) 使用)
-- markdown_trans.py: Markdown をセクションごとに分割して翻訳([LM Studio](https://lmstudio.ai/) / [langchain_text_splitters](https://github.com/langchain-ai/langchain/tree/master/libs/text-splitters) 使用)
-- paper_trans.py: PDF変換から翻訳までを一括で実行するラッパー
-- common.py: コマンドライン引数やファイル検証の共通処理
+現時点では、Python スクリプトと Codex Skill を組み合わせて、次の 2 段階で処理します。
+
+1. `downloads/` の PDF を 1 本選び、Docling で Markdown 化し、続けて refine する
+2. refine 結果を確認した後、英日対訳 Markdown を生成する
+
+## ディレクトリ構成
+
+```text
+downloads/
+  未処理 PDF
+
+samples/
+  公開可能なサンプル PDF
+
+output/
+  <stem>/
+    <stem>.pdf
+    <stem>_docling.md
+    <stem>_refine.md
+    <stem>_bilingual.md
+```
+
+- `downloads/` には未処理 PDF だけを置きます
+- `samples/sample.pdf` は公開可能な内容だけを含む動作確認用サンプルです
+- 処理を始めた PDF は `output/<stem>/` に移動します
+- 1 本の論文に関する成果物は同じフォルダにまとめます
+
+## 現在の役割分担
+
+- `scripts/run_docling.py`
+  - Step 1 用
+  - PDF を選び、Docling で Markdown 化し、`output/<stem>/` に保存します
+- `.codex/skills/paper-md-refine/SKILL.md`
+  - `_docling.md` を `_refine.md` に整えます
+- `.codex/skills/paper-bilingual-translate/SKILL.md`
+  - `_refine.md` から `_bilingual.md` を作ります
 
 ## 必要環境
-- Python 3.12でテスト
-- 依存パッケージは `requirements.txt` に記載。プロジェクトルートで次を実行:
+
+- Python 3.12 系
+- `.venv` を使用
+- Docling を `.venv` にインストール済みであること
+
+バージョン確認例:
+
 ```bash
-pip install -r requirements.txt
+./.venv/bin/python --version
 ```
 
-## 使い方
+Docling import 確認例:
 
-1. PDF を Markdown に変換(中間ファイルを生成)
 ```bash
-python pdf2markdown.py -i input.pdf -o output.md
+./.venv/bin/python -c "from docling.document_converter import DocumentConverter; print('ok')"
 ```
-- `-i/--input`: 入力PDFファイル
-- `-o/--output`: 出力Markdownファイル(省略時は結果を返すが、ファイルは作成されません)
 
-2. Markdown を翻訳(セクションごとに処理)
+## Step 1: Docling + PDF 移動
+
+`downloads/` に PDF を置いたあと、次を実行します。
+
+公開リポジトリには動作確認用として `samples/sample.pdf` を含めていますが、処理対象として使う場合はいったん `downloads/` にコピーしてから実行します。
+
 ```bash
-python markdown_trans.py -i input.md -o translated.md
+./.venv/bin/python scripts/run_docling.py
 ```
-- `markdown_trans.py` は LM Studio のモデルを利用して翻訳します。スクリプト内の `model = lms.llm("google/gemma-3n-e4b")` を必要に応じて変更してください。
 
-3. 全体パイプライン(PDF -> 翻訳済みMarkdown)
-```bash
-python paper_trans.py -i input.pdf -o output_translated.md
+複数 PDF がある場合は番号で 1 本選びます。
+
+実行後は、次のような構成になります。
+
+```text
+output/<stem>/
+  <stem>.pdf
+  <stem>_docling.md
 ```
-- 中間ファイルは入力と同じディレクトリに `.md` 拡張子で生成されます(例: `paper.pdf` -> `paper.md`)。
-- 出力ファイル名を省略した場合は `<input>_translated.md` として保存されます。
 
-## 注意事項
-- 入力ファイルが存在しない場合、`common.FileIO.validate_files()` がエラーを出して終了します。
-- `common.FileIO` は入力必須(`-i` 未指定時は終了)。
-- LM Studio のモデル利用にはローカル環境でのセットアップやモデルへのアクセス許可が必要です。モデル名や接続設定は `markdown_trans.py` 内で調整してください。
-- 大きなPDFや図表の多いPDFは変換結果が期待と異なることがあります。必要に応じて中間の `.md` を手動で確認してください。
+## Step 2: refine
 
+Docling 出力は Codex Skill で整形します。
+
+入力:
+
+```text
+output/<stem>/<stem>_docling.md
+```
+
+出力:
+
+```text
+output/<stem>/<stem>_refine.md
+```
+
+現在の運用では、Docling と refine までを先に進め、その後で refine 結果を確認します。
+
+## Step 3: bilingual
+
+refine 結果の確認後、Codex Skill で英日対訳 Markdown を生成します。
+
+入力:
+
+```text
+output/<stem>/<stem>_refine.md
+```
+
+出力:
+
+```text
+output/<stem>/<stem>_bilingual.md
+```
+
+## Codex での運用
+
+新しいセッションでは、まず次の一文で第 1 段階を開始できます。
+
+```text
+このリポジトリのルールに従って、`downloads/` にある PDF を 1 本処理してください。
+```
+
+期待する流れ:
+
+1. Docling 実行
+2. refine 実行
+3. `_refine.md` の確認を促して停止
+
+その後、確認済みの `_refine.md` に対して bilingual を進めます。
+
+## 現時点の前提
+
+- 入力は当面 PDF のみ
+- PDF 本体は移動のみで内容は変更しない
+- refine と bilingual は Codex Skill ベースで進める
+- 完全自動化よりも、1 本ずつ確認しながら進める運用を優先する
